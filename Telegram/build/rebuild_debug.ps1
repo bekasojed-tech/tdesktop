@@ -139,6 +139,63 @@ function Invoke-WarmUp([string]$Path) {
     }
 }
 
+function Set-LastWriteTimeUtc([string]$Path, [DateTime]$Time) {
+    if (-not ('Rebuild.FileTimes' -as [type])) {
+        Add-Type -Namespace Rebuild -Name FileTimes -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(
+    string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+[DllImport("kernel32.dll", SetLastError = true)]
+static extern bool SetFileTime(Microsoft.Win32.SafeHandles.SafeFileHandle file, IntPtr created, IntPtr accessed, ref long written);
+public static void SetLastWriteTimeUtc(string path, DateTime time) {
+    // FILE_WRITE_ATTRIBUTES with full sharing also opens a loaded DLL.
+    using (var file = CreateFileW(path, 0x100, 7, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+        if (file.IsInvalid) throw new System.ComponentModel.Win32Exception();
+        long written = time.ToFileTimeUtc();
+        if (!SetFileTime(file, IntPtr.Zero, IntPtr.Zero, ref written)) throw new System.ComponentModel.Win32Exception();
+    }
+}
+'@
+    }
+    [Rebuild.FileTimes]::SetLastWriteTimeUtc($Path, $Time)
+}
+
+function Get-Sha256([string]$Path) {
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try {
+        return [BitConverter]::ToString($sha256.ComputeHash([IO.File]::ReadAllBytes($Path)))
+    } finally {
+        $sha256.Dispose()
+    }
+}
+
+# CMake configure copies d3dcompiler_47.dll into out/Debug and out/Release
+# with file(COPY), which skips only a file carrying the source's timestamp.
+# The build stages a copy with a newer one, so every reconfigure would rewrite
+# the DLL that the running client holds open and fail.
+function Sync-D3dCompilerTimes {
+    $relative = 'modules\x64\d3d\d3dcompiler_47.dll'
+    $source = Get-Item -LiteralPath (Join-Path $checkout "cmake\win_directx_helper\$relative") -ErrorAction SilentlyContinue
+    if ($null -eq $source) {
+        return
+    }
+    $sourceHash = $null
+    foreach ($folder in @('Debug', 'Debug-stage', 'Release', 'Release-stage')) {
+        $copy = Get-Item -LiteralPath (Join-Path $buildDirectory "$folder\$relative") -ErrorAction SilentlyContinue
+        if ($null -eq $copy -or
+            $copy.Length -ne $source.Length -or
+            $copy.LastWriteTimeUtc -eq $source.LastWriteTimeUtc) {
+            continue
+        }
+        if ($null -eq $sourceHash) {
+            $sourceHash = Get-Sha256 $source.FullName
+        }
+        if ((Get-Sha256 $copy.FullName) -eq $sourceHash) {
+            Set-LastWriteTimeUtc $copy.FullName $source.LastWriteTimeUtc
+        }
+    }
+}
+
 function Start-Client {
     if (-not (Test-Path -LiteralPath $profile -PathType Container)) {
         New-Item -ItemType Directory -Path $profile | Out-Null
@@ -243,6 +300,7 @@ try {
         }
         Get-ChildItem -LiteralPath $outputDirectory -Recurse -File -Filter "*$newSuffix" -ErrorAction SilentlyContinue |
             Remove-Item -Force
+        Sync-D3dCompilerTimes
         Write-Host "Building $Configuration into $stageDirectory with the client running. Log: $log"
         $buildProcess = [Diagnostics.Process]::GetCurrentProcess()
         $previousPriority = $buildProcess.PriorityClass

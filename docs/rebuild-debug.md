@@ -28,7 +28,13 @@
 2. Инициализируется окружение `vcvars64.bat -vcvars_ver=14.44` из настроенной
    установки Visual Studio. Если окружение неисправно, клиент остаётся работать.
 3. Сначала собирается `ZERO_CHECK`, чтобы CMake при необходимости обновил
-   проекты. Скрипт проверяет, что сгенерированный `Telegram.vcxproj` умеет
+   проекты. При каждой перенастройке CMake копирует `d3dcompiler_47.dll`
+   прямо в `out\Debug` и `out\Release` и пропускает только копию с той же
+   датой изменения, что у исходного файла в `cmake\win_directx_helper`.
+   Поэтому перед `ZERO_CHECK` скрипт ставит эту дату совпадающим по
+   содержимому копиям в рабочих и промежуточных папках. Дата меняется и
+   у библиотеки, открытой работающим клиентом, так что перенастройка
+   не падает с `Permission denied`. Скрипт проверяет, что сгенерированный `Telegram.vcxproj` умеет
    линковать в промежуточную папку, и только затем выполняется
    `cmake --build out --config Debug --target Telegram --parallel 2 -- /p:TdesktopRebuildStage=-stage /p:UseMultiToolTask=true /p:EnforceProcessCountAcrossBuilds=true /p:MultiProcMaxCount=12 /nodeReuse:false`.
    По умолчанию параллельно собираются не более двух проектов, а всего во всех
