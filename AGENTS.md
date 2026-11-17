@@ -16,6 +16,8 @@ This checkout belongs to `bekasojed-tech/tdesktop`. Read
 - Integrate `upstream/dev` into our `dev` with merge, preserving our changes
   and published history. Do not reset our branch to upstream or force push it.
 - Keep changes focused to reduce conflicts during future upstream updates.
+- The unattended upstream update that ends in hibernation is the
+  `overnight-update` skill; read `docs/overnight-update.md` before changing it.
 
 ## AI Tasks
 
