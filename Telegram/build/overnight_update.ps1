@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0, Mandatory = $true)]
-    [ValidateSet('start', 'build', 'finish', 'cancel', 'status')]
+    [ValidateSet('start', 'prepare', 'build', 'finish', 'cancel', 'status')]
     [string]$Command,
     [ValidateRange(1, 24)]
     [int]$MaxHours = 9,
@@ -28,6 +28,8 @@ $hibernateFile = Join-Path $stateDirectory 'hibernate'
 $guardScript = Join-Path $PSScriptRoot 'overnight_guard.ps1'
 $rebuildScript = Join-Path $PSScriptRoot 'rebuild_debug.ps1'
 $releaseLog = Join-Path $checkout 'out\rebuild-release.log'
+$prepareLog = Join-Path $checkout 'out\prepare-update.log'
+$cacheFile = Join-Path $checkout 'out\CMakeCache.txt'
 $clientExecutable = Join-Path $checkout 'out\Release\Telegram.exe'
 $taskName = 'Telegram overnight guard ({0})' -f (Split-Path $checkout -Leaf)
 $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -55,6 +57,20 @@ function Invoke-Native([string]$File, [string[]]$Arguments) {
         $ErrorActionPreference = $previous
     }
     return $LASTEXITCODE
+}
+
+function Invoke-CmdLine([string]$Line) {
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $info.FileName = $env:ComSpec
+    $info.Arguments = '/d /s /c "{0}"' -f $Line
+    $info.UseShellExecute = $false
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $process.WaitForExit()
+        return $process.ExitCode
+    } finally {
+        $process.Dispose()
+    }
 }
 
 function Get-GitLine([string[]]$Arguments) {
@@ -87,8 +103,20 @@ function Get-UnmergedFiles {
     return @($files -split "`n")
 }
 
-function Test-TrackedTreeClean {
-    return (Get-GitLine @('status', '--porcelain', '--untracked-files=no')) -eq ''
+function Test-TrackedTreeClean([switch]$IgnoreSubmodules) {
+    $arguments = @('status', '--porcelain', '--untracked-files=no')
+    if ($IgnoreSubmodules) {
+        $arguments += '--ignore-submodules'
+    }
+    return (Get-GitLine $arguments) -eq ''
+}
+
+function Get-CacheValue([string]$Name) {
+    $line = Select-String -LiteralPath $cacheFile -Pattern ('^{0}:[A-Z]+=(.*)$' -f [regex]::Escape($Name)) | Select-Object -First 1
+    if ($null -eq $line) {
+        return ''
+    }
+    return $line.Matches[0].Groups[1].Value
 }
 
 function Test-HibernationEnabled {
@@ -231,7 +259,8 @@ function Invoke-Build {
     if ((Test-MergeInProgress) -or @(Get-UnmergedFiles).Count -gt 0) {
         Stop-Run 2 'build-refused' 'The merge is not finished: resolve, git add and git commit --no-edit first.'
     }
-    if (-not (Test-TrackedTreeClean)) {
+    # Submodule pointers moved by the merge are fixed by the update right below.
+    if (-not (Test-TrackedTreeClean -IgnoreSubmodules)) {
         Stop-Run 2 'build-refused' 'The working tree has uncommitted changes to tracked files; commit them first.'
     }
     if ((Invoke-Git @('submodule', 'sync', '--recursive')) -ne 0 -or
@@ -248,6 +277,35 @@ function Invoke-Build {
         Stop-Run 0 'build-succeeded' ('Release build succeeded in {0} min; the client was restarted if it changed.' -f $minutes)
     }
     Stop-Run 4 'build-failed' ('Release build failed with exit code {0} after {1} min; the previous client is untouched. Log: {2}' -f $code, $minutes, $releaseLog)
+}
+
+function Invoke-Prepare {
+    $qtVersion = [regex]::Match((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'qt_version.py') -Raw), "\['QT'\] = '([^']+)'").Groups[1].Value
+    $vcvars = Join-Path (Get-CacheValue 'CMAKE_GENERATOR_INSTANCE') 'VC\Auxiliary\Build\vcvars64.bat'
+    $cmake = Get-CacheValue 'CMAKE_COMMAND'
+    if ($qtVersion -eq '' -or -not (Test-Path -LiteralPath $vcvars) -or -not (Test-Path -LiteralPath $cmake)) {
+        Stop-Run 2 'prepare-refused' 'Could not read the Qt version, vcvars64.bat or cmake from the configured out\CMakeCache.txt.'
+    }
+    # Windows PowerShell started from pwsh 7 inherits a module path without Get-FileHash.
+    $env:PSModulePath = '{0}\WindowsPowerShell\Modules;{1}\system32\WindowsPowerShell\v1.0\Modules' -f $env:ProgramFiles, $env:SystemRoot
+    # dump_syms needs ATL, which MSVC 14.44 lacks; Telegram does not use it.
+    $env:SKIP_DUMPSYMS = '1'
+    $env:CMAKE_BUILD_PARALLEL_LEVEL = [string]$CompilerWorkers
+    $env:QT = $qtVersion
+    Add-Report ('Rebuilding changed dependencies (Qt {0}). Log: {1}' -f $qtVersion, $prepareLog)
+    $winBat = Join-Path $PSScriptRoot 'prepare\win.bat'
+    $code = Invoke-CmdLine ('"{0}" -vcvars_ver=14.44 >nul && call "{1}" silent > "{2}" 2>&1' -f $vcvars, $winBat, $prepareLog)
+    if ($code -ne 0) {
+        Stop-Run 4 'prepare-failed' ('Dependency rebuild failed with exit code {0}; the failed stage is at the end of {1}.' -f $code, $prepareLog)
+    }
+    if ((Get-CacheValue 'qt_requested') -ne $qtVersion) {
+        Add-Report ('Reconfiguring out for Qt {0}.' -f $qtVersion)
+        $code = Invoke-CmdLine ('"{0}" -vcvars_ver=14.44 >nul && "{1}" -S "{2}" -B "{2}\out" -UQT_DIR -UQt6*' -f $vcvars, $cmake, $checkout)
+        if ($code -ne 0) {
+            Stop-Run 4 'prepare-failed' ('Reconfiguring out for Qt {0} failed.' -f $qtVersion)
+        }
+    }
+    Stop-Run 0 'prepare-succeeded' 'Dependencies are up to date.'
 }
 
 function Invoke-Finish {
@@ -308,6 +366,7 @@ function Show-Status {
 
 switch ($Command) {
     'start' { Invoke-Start }
+    'prepare' { Invoke-Prepare }
     'build' { Invoke-Build }
     'finish' { Invoke-Finish }
     'cancel' { Invoke-Cancel }

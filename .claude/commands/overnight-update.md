@@ -13,11 +13,12 @@ Claude Code substitutions:
 
 - Run `overnight-update.cmd` from the repository root through the PowerShell
   tool as `.\overnight-update.cmd <command>`.
-- Run `build` with `run_in_background` and wait for the completion
-  notification. Do not poll it and do not start another command that touches
+- Run `build` and `prepare` with `run_in_background` and wait for the
+  completion notification. Do not poll it and do not start another command that touches
   `out/` while it runs. Read the `RESULT:` line from its output file.
 - Do not use `AskUserQuestion`, `ExitPlanMode` or any other tool that waits for
-  the user. Nobody is there to answer.
+  the user, and do not end a turn on a question or a list of options in
+  prose. Nobody is there to answer, even if the user writes during the run.
 - Do not delegate conflict resolution to subagents: a resolution needs both
   sides' history in one context.
 - The session must run in a permission mode that does not stop for approval,

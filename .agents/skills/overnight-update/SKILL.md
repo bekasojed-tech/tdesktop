@@ -5,10 +5,12 @@ description: Unattended overnight update of this fork's native Windows checkout 
 
 # Overnight Update
 
-The user starts this before going to sleep. Nobody answers questions,
-approves prompts or reads the chat until morning. Every path, success or
-failure, ends with `overnight-update.cmd finish`, which hibernates the PC.
-The morning report is `out/overnight/report.md`.
+The user starts this before going to sleep and expects a built, running
+client in the morning. Nobody answers questions, approves prompts or reads
+the chat until morning, and that stays true if the user looks in during the
+run: decide, act, and explain in the report. Every path, success or failure,
+ends with `overnight-update.cmd finish`, which hibernates the PC. The
+morning report is `out/overnight/report.md`.
 
 When running in Claude Code, also read `.claude/commands/overnight-update.md`
 for that host's substitutions.
@@ -27,6 +29,11 @@ deterministic step and prints a final `RESULT: <word>` line:
 - `build` refuses an unfinished merge or a dirty tree, updates submodules and
   runs the Release rebuild helper described in `docs/rebuild-debug.md`. The
   running client is replaced only after a successful build.
+- `prepare` rebuilds the dependencies whose `prepare.py` recipe changed
+  (`win.bat silent` in the MSVC 14.44 environment, with the known local
+  workarounds) and reconfigures `out` when the Qt version changed. It takes
+  hours when Qt or WebRTC changed. A new Qt goes into its own folder, so the
+  old one stays.
 - `finish` appends the final state to the report and asks the guard to
   hibernate after 60 seconds.
 - `status` and `cancel` are for inspection and for the user.
@@ -42,9 +49,8 @@ refuses on.
   `origin`, only after a successful build, with plain `git push origin dev`.
 - Never reset, rebase, amend or force-push `dev`, and never create backup
   branches or tags.
-- Never stop processes, delete locked files, rebuild dependencies in
-  `../Libraries`, `../win64/Libraries` or `../ThirdParty`, or change system
-  settings. Record the problem in the report instead.
+- Never stop processes, delete locked files or change system settings.
+  Rebuild dependencies only through `overnight-update.cmd prepare`.
 - This is not an `ai-tdesktop` task: create, claim or publish no task records.
 - Whatever happens, the last action is `overnight-update.cmd finish`.
 
@@ -57,7 +63,9 @@ Read them from the user's words: "don't hibernate" or "stay on" adds
 ## Steps
 
 1. From the repository root run `overnight-update.cmd start` with the options.
-   - `merged` or `up-to-date`: go to step 3.
+   - `merged` or `up-to-date`: go to step 3. If the merge changed
+     `Telegram/build/prepare/prepare.py`, `Telegram/build/qt_version.py` or
+     the `cmake` submodule, run `overnight-update.cmd prepare` first.
    - `conflicts`: go to step 2.
    - `already-running`: a guard from an earlier run is still active. Run
      `overnight-update.cmd cancel`, then `start` once more.
@@ -87,9 +95,18 @@ Read them from the user's words: "don't hibernate" or "stay on" adds
      make the smallest fix that follows `AGENTS.md`, commit it with a plain
      subject such as `Adapt <feature> to upstream changes`, and repeat step 3.
      Allow at most two fix rounds in total.
-   - If it comes from the environment, such as a new or updated dependency, a
-     toolchain version, a locked file or a full disk, do not fix it.
-     Record the first error and go to step 5.
+   - If it comes from outdated dependencies (CMake cannot find or match a
+     library, or the merge changed `Telegram/build/prepare/prepare.py`, the
+     `cmake` submodule or `Telegram/build/qt_version.py`), run
+     `overnight-update.cmd prepare` with the longest wait the host allows,
+     then repeat step 3. If a `prepare` stage fails, read the end of
+     `out/prepare-update.log`; fix it when the fix is local and safe (an
+     option `prepare.py` already offers, a missing tool you can install
+     without administrator rights), otherwise record it. Allow at most two
+     `prepare` rounds.
+   - Record without fixing only what needs the user: administrator
+     approval, a password, a locked file of a running program, or a full
+     disk. Then go to step 5.
 5. Append a `## Summary` section to `out/overnight/report.md`, in the language
    of the user's request, at most 15 lines: the outcome in one line, how many
    upstream commits were merged, each conflict with its file and a one-line
