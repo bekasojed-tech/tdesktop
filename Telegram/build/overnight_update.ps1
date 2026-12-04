@@ -300,7 +300,7 @@ function Invoke-Prepare {
     }
     if ((Get-CacheValue 'qt_requested') -ne $qtVersion) {
         Add-Report ('Reconfiguring out for Qt {0}.' -f $qtVersion)
-        $code = Invoke-CmdLine ('"{0}" -vcvars_ver=14.44 >nul && "{1}" -S "{2}" -B "{2}\out" -UQT_DIR -UQt6*' -f $vcvars, $cmake, $checkout)
+        $code = Invoke-CmdLine ('"{0}" -vcvars_ver=14.44 >nul && "{1}" -S "{2}" -B "{2}\out" -UQT_DIR -UQt6* -UQSB_EXECUTABLE -UWINDEPLOYQT_EXECUTABLE' -f $vcvars, $cmake, $checkout)
         if ($code -ne 0) {
             Stop-Run 4 'prepare-failed' ('Reconfiguring out for Qt {0} failed.' -f $qtVersion)
         }
