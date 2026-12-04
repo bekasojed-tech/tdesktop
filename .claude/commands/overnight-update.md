@@ -23,3 +23,11 @@ Claude Code substitutions:
 - The session must run in a permission mode that does not stop for approval,
   such as Auto. If a command is denied, record that in the report and go to
   the skill's `finish` step instead of retrying it.
+- `.claude/settings.json` pre-approves the helper commands and the git
+  commands this skill needs. Keep every call within those rules so that no
+  approval prompt waits overnight: run each git command on its own from the
+  repository root, without `cd`, `&&`, pipes or `git -C`; edit files,
+  conflicted ones included, with Edit or Write rather than scripts; read with
+  Read and Grep. `out/rebuild-release.log` is UTF-16, which Grep does not
+  match; read the `RESULT:` output instead, or Read the log around the line
+  numbers the build output names.

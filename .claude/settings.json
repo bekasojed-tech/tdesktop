@@ -1,4 +1,40 @@
 {
+  "permissions": {
+    "allow": [
+      "PowerShell(.\\overnight-update.cmd:*)",
+      "PowerShell(.\\rebuild-release.cmd:*)",
+      "Bash(./overnight-update.cmd:*)",
+      "Bash(./rebuild-release.cmd:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git ls-tree:*)",
+      "Bash(git rev-parse:*)",
+      "Bash(git rev-list:*)",
+      "Bash(git merge-base:*)",
+      "Bash(git range-diff:*)",
+      "Bash(git blame:*)",
+      "Bash(git add:*)",
+      "Bash(git commit --no-edit)",
+      "Bash(git commit -m:*)",
+      "Bash(git merge --abort)",
+      "Bash(git checkout --merge --conflict=zdiff3 --:*)",
+      "Bash(git rerere:*)",
+      "Bash(git submodule status:*)",
+      "Bash(git submodule update --init:*)",
+      "Bash(git push origin dev)",
+      "PowerShell(git status:*)",
+      "PowerShell(git diff:*)",
+      "PowerShell(git log:*)",
+      "PowerShell(git show:*)",
+      "PowerShell(git add:*)",
+      "PowerShell(git commit --no-edit)",
+      "PowerShell(git merge --abort)",
+      "PowerShell(git submodule update --init:*)",
+      "PowerShell(git push origin dev)"
+    ]
+  },
   "hooks": {
     "PostToolUse": [
       {

@@ -21,6 +21,14 @@ $utf8 = New-Object Text.UTF8Encoding $false
 Add-Type -Namespace TdesktopOvernight -Name Power -MemberDefinition @'
 [DllImport("kernel32.dll")]
 public static extern uint SetThreadExecutionState(uint flags);
+[DllImport("kernel32.dll")]
+public static extern IntPtr GetConsoleWindow();
+[DllImport("user32.dll")]
+public static extern bool ShowWindow(IntPtr window, int command);
+[DllImport("user32.dll")]
+public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+[DllImport("user32.dll")]
+public static extern bool SetForegroundWindow(IntPtr window);
 '@
 $esContinuous = [uint32]2147483648
 $esSystemRequired = [uint32]1
@@ -55,7 +63,23 @@ function Wait-Grace([int]$Seconds) {
     return -not (Test-Path -LiteralPath $cancelFile)
 }
 
+# The guard starts minimized. Windows refuses focus to a background process,
+# so the window is restored and made topmost to stay visible over others.
+function Show-GuardWindow {
+    $window = [TdesktopOvernight.Power]::GetConsoleWindow()
+    if ($window -eq [IntPtr]::Zero) {
+        return
+    }
+    $swRestore = 9
+    $hwndTopmost = [IntPtr](-1)
+    $swpNoSizeNoMoveShow = [uint32]0x43
+    [TdesktopOvernight.Power]::ShowWindow($window, $swRestore) | Out-Null
+    [TdesktopOvernight.Power]::SetWindowPos($window, $hwndTopmost, 0, 0, 0, 0, $swpNoSizeNoMoveShow) | Out-Null
+    [TdesktopOvernight.Power]::SetForegroundWindow($window) | Out-Null
+}
+
 function Invoke-Hibernate([int]$GraceSeconds) {
+    Show-GuardWindow
     Write-GuardLog ('Hibernating in {0} s. Run overnight-update.cmd cancel or close this window to stop it.' -f $GraceSeconds)
     if (-not (Wait-Grace $GraceSeconds)) {
         Write-GuardLog 'Cancelled during the grace period.'
